@@ -109,10 +109,10 @@ addEventListener('message',e=>{
   if(e.origin!==ORIGIN||e.source!==$('player').contentWindow)return;
   let m=e.data;if(typeof m==='string'){try{m=JSON.parse(m)}catch{return}}
   if(!m||!m['x-tiktok-player'])return;
-  if(m.type==='onPlayerReady')send('play');
+  if(m.type==='onPlayerReady'){send('unMute');send('play')} if(m.type==='onMute')hint(m.value?'音が消えています。動画内のスピーカーを押すと音が出ます。':'');
   if(m.type==='onStateChange'){
     const was=state;state=m.value;
-    if(state===1){clearTimeout(timer);errors=0;hint('')}
+    if(state===1){clearTimeout(timer);errors=0;hint('');if(was!==1)send('unMute')}
     if(state===0&&was!==0){if(db.repeat==='one'){send('seekTo',0);send('play')}else step(1,true)}
     render(false);
   }
