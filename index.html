@@ -65,7 +65,7 @@ try{db=Object.assign(db,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch{}
 let view='all', listId=null, queue=[], qi=0, cur=null, state=-1, dur=0, timer=0, errors=0, batchEnd=0, dragging=false;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{hint('このブラウザでは保存できません。プライベートモードを解除してください。')}};
 const song=id=>db.songs.find(s=>s.id===id), plist=()=>db.lists.find(l=>l.id===listId);
-const name=s=>s.title||'無題 …'+s.id.slice(-5);
+const name=s=>s.title||(s.author?'@'+s.author+' の動画':'無題 …'+s.id.slice(-5));
 const el=(t,o={},...k)=>{const e=Object.assign(document.createElement(t),o);e.append(...k);return e};
 const hint=t=>{$('hint').hidden=!t;$('hint').textContent=t||''};
 
@@ -165,28 +165,37 @@ function menu(s){
   open(name(s),...k);
 }
 const idOf=u=>(u.match(/\/(?:video|photo|v|v1|v2)\/(\d{15,21})/)||u.match(/^(\d{15,21})$/)||[])[1];
-async function info(u){const r=await fetch(ORIGIN+'/oembed?url='+encodeURIComponent(u),{signal:AbortSignal.timeout?.(8000)});if(!r.ok)throw 0;return r.json()}
+const plain=/^(original[ -]sound|オリジナル(楽曲|サウンド|音源)|sonido original|som original|son original|originalton|suono originale|оригинальный звук|âm thanh gốc|suara asli|orijinal ses|오리지널 사운드|原聲|原声)/i;
+async function read(u){
+  const r=await fetch('https://r.jina.ai/'+u.split(/[?#]/)[0],{signal:AbortSignal.timeout?.(45000)});if(!r.ok)throw 0;
+  const x=(await r.text()).normalize('NFC'),n=x.indexOf('Markdown Content:'),head=x.slice(0,n),body=x.slice(n);
+  const url=(head.match(/Final URL: (\S+)/)||head.match(/URL Source: (\S+)/)||[])[1]||'';
+  if(!/\/music\//.test(url))return {id:idOf(url),author:(url.match(/@([\w.]+)/)||[])[1]};
+  const h=((body.match(/^# (.+)$/m)||[])[1]||'').trim(),v=body.match(/tiktok\.com\/@([\w.]+)\/(?:video|photo)\/(\d{15,21})/);if(!v)throw 0;
+  const c=((body.match(new RegExp(v[2]+' "([^"]*)"'))||[])[1]||'').replace(/#\S+/g,'').replace(/^\s*(song|music|audio|曲名?)\s*[:：]\s*/i,'').trim();
+  return {id:v[2],author:v[1],title:plain.test(h)&&c.length>1&&c.length<=60?c:h};
+}
 $('add').onclick=()=>{
-  const t=el('textarea',{rows:4,placeholder:'https://www.tiktok.com/@…/video/…',ariaLabel:'TikTokのリンク'}),n=el('input',{placeholder:'空欄でもOK',ariaLabel:'曲名'}),m=el('div',{className:'msg'});
+  const t=el('textarea',{rows:4,placeholder:'https://www.tiktok.com/@…/video/…',ariaLabel:'TikTokのリンク'}),n=el('input',{placeholder:'自動で入ります',ariaLabel:'曲名'}),m=el('div',{className:'msg'});
   const b=el('button',{className:'fill',textContent:'追加する',onclick:async()=>{
     const us=t.value.match(/https?:\/\/[^\s]+|\b\d{15,21}\b/g)||[];if(!us.length){m.textContent='TikTokのリンクを貼ってください。';return}
     b.disabled=true;m.textContent='確認中…';let ok=0,dup=0;const bad=[];
     for(const u of us){
       let id=idOf(u),o={};
-      const link=id?(u.startsWith('http')?u:ORIGIN+'/@_/video/'+id):u;
-      try{o=await info(link);id=id||(/^\d+$/.test(o.embed_product_id)?o.embed_product_id:null)}catch{}
+      /* 動画番号がないリンクは、ページを読み取って調べる */
+      if(!id&&/^https?:\/\/([\w-]+\.)*tiktok\.com\//.test(u)){m.textContent='曲名を読み取り中…（10〜30秒ほど） '+(us.indexOf(u)+1)+'/'+us.length;try{o=await read(u);id=o.id}catch{}}
       if(!id){bad.push(u);continue}
       if(song(id)){dup++;continue}
-      db.songs.unshift({id,title:(us.length===1&&n.value.trim())||o.title||'',author:(u.match(/@([\w.]+)/)||[])[1]||o.author_unique_id||'',liked:false});
+      db.songs.unshift({id,title:(us.length===1&&n.value.trim())||o.title||'',author:(u.match(/@([\w.]+)/)||[])[1]||o.author||'',liked:false});
       if(view==='list'&&plist())plist().ids.push(id);
       ok++;
     }
     save();render();b.disabled=false;
     if(!bad.length&&ok){D.close();return}
     t.value=bad.join('\n');
-    m.textContent=[ok&&ok+'曲追加しました。',dup&&dup+'曲は登録済みです。',bad.length&&'残りのリンクは番号を読み取れませんでした。ブラウザのアドレス欄に貼って開き、「/video/数字」に変わったURLを貼り直してください。'].filter(Boolean).join('\n');
+    m.textContent=[ok&&ok+'曲追加しました。',dup&&dup+'曲は登録済みです。',bad.length&&'残りのリンクは読み取れませんでした。少し待って「追加する」をもう一度押すか、TikTokの楽曲ページか動画のリンクかを確認してください。'].filter(Boolean).join('\n');
   }});
-  open('曲を追加',el('label',{textContent:'リンク（複数まとめて貼れます）'}),t,el('label',{textContent:'曲名（1件のとき）'}),n,m,el('div',{className:'row'},b));t.focus();
+  open('曲を追加',el('label',{textContent:'リンク（複数まとめて貼れます）'}),t,el('label',{textContent:'曲名（空欄なら自動）'}),n,el('small',{style:'color:var(--sub)',textContent:'楽曲ページのリンクも使えます。曲名を調べるため、リンクを外部の読み取りサービス（Jina AI）に送ります。'}),m,el('div',{className:'row'},b));t.focus();
 };
 $('listmenu').onclick=()=>{const l=plist();open(l.name,item('名前を変更',()=>ask('名前を変更',l.name,n=>{l.name=n;save();render()})),item('このプレイリストを削除',()=>open('「'+l.name+'」を削除しますか？',item('削除する（曲は残ります）',()=>{db.lists=db.lists.filter(x=>x!==l);view='lists';save();D.close();render()}))))};
 $('set').onclick=()=>{
