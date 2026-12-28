@@ -191,7 +191,7 @@ $('add').onclick=()=>{
       ok++;
     }
     save();render();b.disabled=false;
-    if(!bad.length&&ok){D.close();return}
+    if(!bad.length&&ok){D.close();hint(ok===1?'「'+name(db.songs[0])+'」を追加しました。':ok+'曲追加しました。');setTimeout(()=>hint(''),5000);return}
     t.value=bad.join('\n');
     m.textContent=[ok&&ok+'曲追加しました。',dup&&dup+'曲は登録済みです。',bad.length&&'残りのリンクは読み取れませんでした。少し待って「追加する」をもう一度押すか、TikTokの楽曲ページか動画のリンクかを確認してください。'].filter(Boolean).join('\n');
   }});
@@ -218,7 +218,18 @@ $('next').onclick=()=>step(1);$('prev').onclick=()=>step(-1);
 $('shuf').onclick=()=>{db.shuffle=!db.shuffle;save();if(cur&&queue.length){const rest=queue.filter(x=>x!==cur);if(db.shuffle){queue=[cur,...mix(rest)];qi=0}else{const o=db.songs.map(s=>s.id).filter(x=>queue.includes(x)),v=visible().map(s=>s.id);queue=v.includes(cur)?v:o;qi=queue.indexOf(cur)}batchEnd=qi}render(false)};
 $('rep').onclick=()=>{db.repeat={all:'one',one:'off',off:'all'}[db.repeat];save();render(false)};
 $('prog').oninput=()=>dragging=true;$('prog').onchange=()=>{dragging=false;if(dur)send('seekTo',$('prog').value/100*dur)};
-render();
+/* 共有メニュー（ショートカット）から #add=リンク で受け取る */
+const reload=()=>{try{db=Object.assign(db,JSON.parse(localStorage.getItem(KEY)||'{}'));render()}catch{}};
+addEventListener('storage',e=>{if(e.key===KEY)reload()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)reload()});
+function shared(){
+  if(!location.hash.startsWith('#add='))return;
+  let u=location.hash.slice(5);try{u=decodeURIComponent(u)}catch{}
+  history.replaceState(null,'',location.pathname+location.search);
+  $('add').click();D.querySelector('textarea').value=u;D.querySelector('.fill').click();
+}
+addEventListener('hashchange',shared);
+render();shared();
 }
 </script>
 </body>
