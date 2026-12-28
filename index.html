@@ -17,7 +17,7 @@ input,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-
 .on{color:var(--hot)}
 [hidden]{display:none!important}
 #stage{position:sticky;top:0;z-index:2;background:#241056;color:#fff;padding-top:env(safe-area-inset-top);text-align:center}
-#box{position:relative;height:42vh}#box iframe{position:absolute;inset:0;margin:auto;height:100%;width:min(100%,48vh);border:0;background:#000}#box .front{z-index:1}
+#box{position:relative;height:42vh}#box iframe{position:absolute;inset:0;margin:auto;height:100%;width:min(100%,48vh);border:0;background:#000;opacity:0}#box .front{z-index:1;opacity:1}
 #cover{z-index:2;position:absolute;inset:0;width:100%;border-radius:0;background:#241056;color:#fff;padding:16px}#cover b,#cover span{display:block}#cover img{display:block;margin:0 auto 12px;width:96px;height:96px;border-radius:10px;object-fit:cover}#cover b{font-size:22px;line-height:1.3;margin-bottom:10px;overflow-wrap:anywhere}#cover.clear{opacity:0}#cover.strip{bottom:54px}
 #stage .empty{padding:28px 20px}#stage h1{margin:0 0 4px;font-size:26px;line-height:1.2}#stage p{margin:0}
 #hint{padding:8px 12px;background:#ffd84d;color:#241056;font-size:14px;font-weight:600}
@@ -114,7 +114,7 @@ function put(L,list){
   if(list.length>1)p.set('playlist',list.slice(1).join(','));
   L.f.src=ORIGIN+'/player/v1/'+list[0]+'?'+p;
 }
-function front(L){A=L;P.forEach(x=>x.f.classList.toggle('front',x===L))}
+function front(L){A=L}
 function load(id){
   clearTimeout(timer);want=null;cur=id;qi=queue.indexOf(id);bare=mine=false;phase='load';
   $('empty').hidden=true;$('box').hidden=false;$('prog').value=0;hint('');
@@ -205,6 +205,7 @@ function toggle(){
 }
 /* 動画の上に重ねる板：再生中は透明、それ以外は曲名の画面 */
 function cover(){
+  if(phase!=='switch')P.forEach(x=>x.f.classList.toggle('front',x===A)); /* 次の曲が鳴り始めてから画面を入れ替える */
   const c=$('cover'),off=MIXED(),strip=!off&&(bare||phase==='blocked'&&db.direct),g=song(want||cur),[im,b,t]=c.children;
   c.classList.toggle('clear',off);c.classList.toggle('strip',!!strip);
   im.hidden=!g?.img||strip;if(g?.img&&im.src!==g.img)im.src=g.img;
