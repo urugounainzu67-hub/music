@@ -18,6 +18,7 @@ input,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-
 [hidden]{display:none!important}
 #stage{position:sticky;top:0;z-index:2;background:#241056;color:#fff;padding-top:env(safe-area-inset-top);text-align:center}
 #stage iframe{display:block;margin:auto;height:42vh;width:min(100%,24vh * 2);border:0;background:#000}
+#box{position:relative}#cover{position:absolute;inset:0;width:100%;border-radius:0;background:#241056;color:#fff;padding:16px}#cover b,#cover span{display:block}#cover b{font-size:22px;line-height:1.3;margin-bottom:10px;overflow-wrap:anywhere}#cover.clear{opacity:0}#cover.strip{bottom:54px}
 #stage .empty{padding:28px 20px}#stage h1{margin:0 0 4px;font-size:26px;line-height:1.2}#stage p{margin:0}
 #hint{padding:8px 12px;background:#ffd84d;color:#241056;font-size:14px;font-weight:600}
 main{max-width:720px;margin:auto;padding:12px 16px}
@@ -35,14 +36,14 @@ li>.go{flex:1;text-align:left;padding:9px 8px}li b,li small{display:block;overfl
 #play{background:var(--main);color:#fff;font-size:15px;font-weight:700}
 dialog{width:min(94vw,480px);max-height:86vh;overflow:auto;border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding:18px}dialog::backdrop{background:#0009}
 dialog h2{margin:0 0 10px;font-size:20px}dialog label{display:block;margin:12px 0 4px;font-weight:600;font-size:14px}
-dialog .item{display:block;width:100%;text-align:left;border-bottom:1px solid var(--line);border-radius:0}
+dialog a.item{padding:10px 12px;color:inherit;text-decoration:none}dialog .item{display:block;width:100%;text-align:left;border-bottom:1px solid var(--line);border-radius:0}
 .msg{font-size:14px;color:var(--hot);white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
 <div id="stage">
   <div class="empty" id="empty"><h1>つづけて再生</h1><p>TikTokのリンクを追加して、好きな順に流せます。</p></div>
-  <iframe id="player" title="TikTokプレーヤー" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen hidden></iframe>
+  <div id="box" hidden><iframe id="player" title="TikTokプレーヤー" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe><button id="cover"><b></b><span></span></button></div>
   <div id="hint" role="status" hidden></div>
 </div>
 <main>
@@ -62,12 +63,14 @@ dialog .item{display:block;width:100%;text-align:left;border-bottom:1px solid va
 const $=i=>document.getElementById(i), KEY='tsuzukete-v1', ORIGIN='https://www.tiktok.com';
 let db={songs:[],lists:[],shuffle:false,repeat:'all',batch:false};
 try{db=Object.assign(db,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch{}
-let view='all', listId=null, queue=[], qi=0, cur=null, state=-1, dur=0, timer=0, errors=0, batchEnd=0, dragging=false;
+let view='all', listId=null, queue=[], qi=0, cur=null, state=-1, dur=0, timer=0, errors=0, batchEnd=0, dragging=false, muted=false, tried=false, blocked=false, bare=false, mine=false, goal=null;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{hint('このブラウザでは保存できません。プライベートモードを解除してください。')}};
 const song=id=>db.songs.find(s=>s.id===id), plist=()=>db.lists.find(l=>l.id===listId);
 const name=s=>s.title||(s.author?'@'+s.author+' の動画':'無題 …'+s.id.slice(-5));
 const el=(t,o={},...k)=>{const e=Object.assign(document.createElement(t),o);e.append(...k);return e};
 const hint=t=>{$('hint').hidden=!t;$('hint').textContent=t||''};
+
+if(!db.m1&&(/iP(hone|ad|od)/.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1))){db.batch=true;db.m1=1;save()}
 
 /* 再生 */
 function visible(){
@@ -78,30 +81,57 @@ function visible(){
 function mix(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function start(id){
   const ids=visible().map(s=>s.id); if(!ids.length)return;
+  if(id&&id===cur&&!$('box').hidden)return $('play').click();
+  const k=queue.indexOf(id);
+  if(state===1&&dur&&k>qi&&k<=batchEnd&&k-qi<=8&&ids.length===queue.length&&ids.every(x=>queue.includes(x))){goal=id;return hop()}
   id=id||(db.shuffle?mix(ids)[0]:ids[0]);
   queue=db.shuffle?[id,...mix(ids.filter(x=>x!==id))]:ids;
   qi=queue.indexOf(id); errors=0; load();
 }
 function load(){
-  clearTimeout(timer); cur=queue[qi]; if(!cur)return;
-  const p=new URLSearchParams({autoplay:1,rel:0,music_info:1,description:1});
+  clearTimeout(timer); if(goal){qi=queue.indexOf(goal);goal=null} cur=queue[qi]; if(!cur)return;
+  const p=new URLSearchParams({autoplay:1,rel:0,music_info:0,description:0});
+  if(db.batch&&db.repeat==='all'){queue=[...queue.slice(qi),...queue.slice(0,qi)];qi=0}
   batchEnd=qi;
   if(db.batch&&db.repeat!=='one'){const more=queue.slice(qi+1,qi+20);if(more.length){p.set('playlist',more.join(','));batchEnd=qi+more.length}}
-  state=-1;dur=0;$('prog').value=0;
-  $('empty').hidden=true;$('player').hidden=false;
+  state=-1;dur=0;muted=tried=blocked=bare=false;$('prog').value=0;
+  $('empty').hidden=true;$('box').hidden=false;
   $('player').src=ORIGIN+'/player/v1/'+cur+'?'+p;
-  hint('');watch(8000,()=>hint('自動で始まらないときは、上の動画を1回タップしてください。'));
+  hint('');watch(8000,()=>{blocked=true;cover()});
   render();
 }
+/* 動画の上に重ねる板：再生中は透明、それ以外は曲名の画面 */
+function cover(){
+  const c=$('cover'),strip=state!==1&&(bare||blocked&&db.direct);
+  c.classList.toggle('clear',state===1||state===3);c.classList.toggle('strip',!!strip);
+  const g=song(goal||cur);c.firstChild.textContent=g?name(g):'';
+  c.lastChild.textContent=goal?'この曲へ移動中…':strip?'▼ 左下の ▶ を押すと再生':state===-1&&!blocked?'読み込み中…':'▶ タップして再生';
+  c.ariaLabel=state===1?(muted?'音を出す':'一時停止'):'再生';
+}
+/* まとめ送りの中の曲へは、終わりへ飛ばして進む（読み込み直すとiPhoneで止まるため） */
+function hop(){if(!dur)return state=-1;state=-2;send('seekTo',dur);watch(4000,load);cover()}
+/* 音付き再生を頼む。断られたら、プレーヤー自身の再生ボタンだけを見せる */
+function nudge(){
+  tried=true;send('unMute');send('play');
+  watch(2000,()=>{if(state===3)return;bare=true;db.direct=1;save();cover()});
+}
+function playing(){
+  if(goal&&cur!==goal)return hop();
+  goal=null;clearTimeout(timer);state=1;errors=0;blocked=bare=mine=false;
+  if(!tried){tried=true;send('unMute')}
+  hint(muted?MUTED:'');
+}
+const MUTED='音が消えています。動画をタップすると音が出ます。';
 function watch(ms,fn){clearTimeout(timer);timer=setTimeout(fn,ms)}
 function step(d,auto){
   if(!queue.length)return start();
   let n=qi+d;
-  if(n>=queue.length){if(auto&&db.repeat==='off'){state=2;return render()}n=0;if(db.shuffle)queue=mix(queue)}
+  if(d===1&&!auto&&state===1&&dur&&n<=batchEnd){goal=queue[n];return hop()}
+  if(n>=queue.length){if(auto&&db.repeat==='off'){state=2;dur=0;return render()}n=0;if(db.shuffle)queue=mix(queue)}
   if(n<0)n=queue.length-1;
   const inBatch=auto&&db.repeat!=='one'&&n===qi+1&&n<=batchEnd;
   qi=n;
-  if(inBatch){cur=queue[qi];dur=0;$('prog').value=0;render();watch(7000,load)}
+  if(inBatch){cur=queue[qi];dur=0;state=-1;tried=blocked=false;$('prog').value=0;render();watch(7000,load)}
   else load();
 }
 const send=(type,value)=>$('player').contentWindow?.postMessage({'x-tiktok-player':true,type,value},ORIGIN);
@@ -109,16 +139,20 @@ addEventListener('message',e=>{
   if(e.origin!==ORIGIN||e.source!==$('player').contentWindow)return;
   let m=e.data;if(typeof m==='string'){try{m=JSON.parse(m)}catch{return}}
   if(!m||!m['x-tiktok-player'])return;
-  if(m.type==='onPlayerReady'){send('unMute');send('play')} if(m.type==='onMute')hint(m.value?'音が消えています。動画内のスピーカーを押すと音が出ます。':'');
+  if(m.type==='onPlayerReady')send('play');
+  if(m.type==='onMute'){muted=!!m.value;if(state===1){if(muted&&!tried){tried=true;send('unMute')}else hint(muted?MUTED:'')}cover()}
   if(m.type==='onStateChange'){
     const was=state;state=m.value;
-    if(state===1){clearTimeout(timer);errors=0;hint('');if(was!==1)send('unMute')}
+    if(state===1)playing();else if(state===2){hint('');if(!mine&&!goal)blocked=true}
     if(state===0&&was!==0){if(db.repeat==='one'){send('seekTo',0);send('play')}else step(1,true)}
     render(false);
   }
-  if(m.type==='onCurrentTime'&&m.value){dur=m.value.duration||0;if(dur&&!dragging)$('prog').value=m.value.currentTime/dur*100}
+  if(m.type==='onCurrentTime'&&m.value){
+    /* まとめ送りの2曲目以降は「再生中」の通知が来ないので、時間の進みで判断する */
+    const t=m.value.currentTime;if(state===-1&&t>0.1&&t<m.value.duration-0.5){dur=m.value.duration;playing();render(false)}
+    dur=m.value.duration||0;if(dur&&!dragging)$('prog').value=m.value.currentTime/dur*100}
   if(m.type==='onPlayerError'){
-    if(m.value?.errorCode===3002){clearTimeout(timer);return hint('上の動画を1回タップすると再生が始まります。')}
+    if(m.value?.errorCode===3002){clearTimeout(timer);blocked=true;return cover()}
     if(++errors>=Math.min(5,queue.length))return hint('続けて再生できませんでした。投稿が削除されたか、埋め込みが許可されていない可能性があります。');
     hint('この投稿は再生できないため、次へ進みます。');watch(2000,()=>step(1,false));
   }
@@ -132,6 +166,7 @@ function render(all=true){
   $('shuf').setAttribute('aria-pressed',db.shuffle);
   $('rep').textContent={all:'全曲リピート',one:'1曲リピート',off:'リピートなし'}[db.repeat];
   $('rep').setAttribute('aria-pressed',db.repeat!=='off');
+  cover();
   if(!all)return;
   document.querySelectorAll('#tabs [data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===view||(view==='list'&&b.dataset.v==='lists')));
   const L=$('list');L.replaceChildren();$('note').textContent='';$('listmenu').hidden=view!=='list';$('q').hidden=view==='lists';
@@ -160,6 +195,7 @@ function menu(s){
   if(l&&!$('q').value){const mv=d=>{const i=l.ids.indexOf(s.id),j=i+d;if(j<0||j>=l.ids.length)return;[l.ids[i],l.ids[j]]=[l.ids[j],l.ids[i]];save();render()};k.push(item('上へ移動',()=>mv(-1)),item('下へ移動',()=>mv(1)))}
   if(l)k.push(item('このプレイリストから外す',()=>{l.ids=l.ids.filter(x=>x!==s.id);save();D.close();render()}));
   k.push(item('プレイリストに追加',()=>open('追加先',...db.lists.map(p=>item((p.ids.includes(s.id)?'✓ ':'')+p.name,()=>{if(!p.ids.includes(s.id))p.ids.push(s.id);save();D.close();render()})),item('＋ 新しく作って追加',()=>ask('新しいプレイリスト','',n=>{db.lists.push({id:'l'+Date.now(),name:n,ids:[s.id]});save();render()})))));
+  k.push(el('a',{className:'item',textContent:'TikTokで開く',target:'_blank',rel:'noopener',href:ORIGIN+'/@'+(s.author||'_')+'/video/'+s.id}));
   k.push(item('曲名を変更',()=>ask('曲名を変更',s.title||'',n=>{s.title=n;save();render()})));
   k.push(item('アプリから削除',()=>open('「'+name(s)+'」を削除しますか？',item('削除する',()=>{db.songs=db.songs.filter(x=>x!==s);db.lists.forEach(p=>p.ids=p.ids.filter(x=>x!==s.id));const at=queue.indexOf(s.id);if(at>=0){queue.splice(at,1);if(at<=qi)qi=Math.max(at===qi?-1:0,qi-1);batchEnd=qi}save();D.close();render()}))));
   open(name(s),...k);
@@ -213,7 +249,8 @@ $('set').onclick=()=>{
 };
 document.querySelectorAll('#tabs [data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;$('q').value='';render()});
 $('q').oninput=()=>render();
-$('play').onclick=()=>!cur?start():state===1?send('pause'):state===2&&dur?send('play'):load();
+$('play').onclick=()=>!cur?start():state===1?(mine=true,send('pause')):blocked||state===2&&dur?nudge():load();
+$('cover').onclick=()=>state===1&&muted?send('unMute'):$('play').click();
 $('next').onclick=()=>step(1);$('prev').onclick=()=>step(-1);
 $('shuf').onclick=()=>{db.shuffle=!db.shuffle;save();if(cur&&queue.length){const rest=queue.filter(x=>x!==cur);if(db.shuffle){queue=[cur,...mix(rest)];qi=0}else{const o=db.songs.map(s=>s.id).filter(x=>queue.includes(x)),v=visible().map(s=>s.id);queue=v.includes(cur)?v:o;qi=queue.indexOf(cur)}batchEnd=qi}render(false)};
 $('rep').onclick=()=>{db.repeat={all:'one',one:'off',off:'all'}[db.repeat];save();render(false)};
